@@ -1,0 +1,77 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'MY FIT.zip'
+      - '.github/workflows/ios-build.yml'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip MY FIT.zip
+        run: |
+          ZIP_PATH=$(find . -maxdepth 3 -name "MY FIT.zip" | head -n 1)
+          if [ -z "$ZIP_PATH" ]; then
+            echo "MY FIT.zip 파일을 찾을 수 없습니다."
+            exit 1
+          fi
+          mkdir -p unzipped
+          unzip -q "$ZIP_PATH" -d unzipped
+
+      - name: Install CocoaPods dependencies
+        run: |
+          PROJ_PATH=$(find unzipped -name "*.xcodeproj" -not -path "*__MACOSX*" | head -n 1)
+          PROJ_DIR=$(dirname "$PROJ_PATH")
+          cd "$PROJ_DIR"
+          if [ -f "Podfile" ]; then
+            pod install || pod install --repo-update
+          fi
+
+      - name: Build Unsigned Archive
+        run: |
+          PROJ_PATH=$(find unzipped -name "*.xcodeproj" -not -path "*__MACOSX*" | head -n 1)
+          PROJ_DIR=$(dirname "$PROJ_PATH")
+          PROJ_NAME=$(basename "$PROJ_PATH" .xcodeproj)
+          cd "$PROJ_DIR"
+
+          if [ -d "${PROJ_NAME}.xcworkspace" ]; then
+            xcodebuild archive \
+              -workspace "${PROJ_NAME}.xcworkspace" \
+              -scheme "${PROJ_NAME}" \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath "$GITHUB_WORKSPACE/build/${PROJ_NAME}.xcarchive" \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild archive \
+              -project "${PROJ_NAME}.xcodeproj" \
+              -scheme "${PROJ_NAME}" \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath "$GITHUB_WORKSPACE/build/${PROJ_NAME}.xcarchive" \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO
+          fi
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/Payload"
+          cp -r "$GITHUB_WORKSPACE/build/"*.xcarchive/Products/Applications/*.app "$GITHUB_WORKSPACE/Payload/"
+          cd "$GITHUB_WORKSPACE"
+          zip -qr "MY_FIT_unsigned.ipa" Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MY_FIT_iOS_IPA
+          path: MY_FIT_unsigned.ipa
